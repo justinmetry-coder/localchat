@@ -30,7 +30,12 @@ class MessengerApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Lokaler Messenger")
-        self.root.geometry("450x350")
+        
+        # Dynamische Skalierung für 4K Monitore
+        self.scale_factor = self.root.winfo_fpixels('1i') / 96.0
+        width = int(450 * self.scale_factor)
+        height = int(380 * self.scale_factor)
+        self.root.geometry(f"{width}x{height}")
         self.root.configure(bg="#f0f0f0")
         
         self.config = self.load_config()
@@ -136,7 +141,32 @@ class MessengerApp:
         header.pack(fill="x")
         header.pack_propagate(False)
         
-        tk.Label(header, text=f"Angemeldet als: {self.name}", bg="#005b9f", fg="white", font=("Segoe UI", 12, "bold")).pack(pady=12, padx=15, anchor="w")
+        self.lbl_name = tk.Label(header, text=f"Angemeldet als: {self.name}", bg="#005b9f", fg="white", font=("Segoe UI", 12, "bold"))
+        self.lbl_name.pack(side="left", pady=12, padx=15)
+        
+        self.menu_btn = tk.Label(header, text="⋮", bg="#005b9f", fg="white", font=("Segoe UI", 16, "bold"), cursor="hand2")
+        self.menu_btn.pack(side="right", pady=5, padx=15)
+        
+        self.settings_menu = tk.Menu(self.root, tearoff=0, font=("Segoe UI", 9))
+        self.settings_menu.add_command(label="Name ändern", command=self.change_name)
+        
+        self.sound_menu = tk.Menu(self.settings_menu, tearoff=0, font=("Segoe UI", 9))
+        self.sound_menu.add_command(label="Windows Info", command=lambda: self.set_standard_sound(r"C:\Windows\Media\Windows Notify.wav"))
+        self.sound_menu.add_command(label="Windows Warnung", command=lambda: self.set_standard_sound(r"C:\Windows\Media\Windows Notify Messaging.wav"))
+        self.sound_menu.add_command(label="Windows Fehler", command=lambda: self.set_standard_sound(r"C:\Windows\Media\Windows Error.wav"))
+        self.sound_menu.add_separator()
+        self.sound_menu.add_command(label="Eigener Ton auswählen...", command=self.select_sound)
+        
+        self.settings_menu.add_cascade(label="Benachrichtigungston", menu=self.sound_menu)
+        self.settings_menu.add_command(label="Benachrichtigung testen", command=self.test_notification)
+        
+        self.mute_var = tk.BooleanVar(value=self.config.get("muted", False))
+        self.settings_menu.add_checkbutton(label="Stummschalten", variable=self.mute_var, command=self.toggle_mute)
+        
+        def show_menu(event):
+            self.settings_menu.tk_popup(event.x_root, event.y_root)
+            
+        self.menu_btn.bind("<Button-1>", show_menu)
         
         container = tk.Frame(self.root, bg="#f0f0f0", padx=20, pady=20)
         container.pack(fill="both", expand=True)
@@ -158,6 +188,61 @@ class MessengerApp:
         copyright_lbl = tk.Label(container, text="© 2026 Justin Metry", bg="#f0f0f0", fg="#aaaaaa", font=("Segoe UI", 8))
         copyright_lbl.pack(pady=(10, 0))
         
+    def change_name(self):
+        from tkinter import simpledialog
+        new_name = simpledialog.askstring("Name ändern", "Bitte neuen Namen eingeben:", initialvalue=self.name)
+        if new_name and new_name.strip():
+            self.name = new_name.strip()
+            self.config["name"] = self.name
+            self.save_config()
+            self.lbl_name.config(text=f"Angemeldet als: {self.name}")
+
+    def set_standard_sound(self, sound_name):
+        self.config["sound_path"] = sound_name
+        self.save_config()
+        self.play_notification_sound()
+
+    def select_sound(self):
+        from tkinter import filedialog
+        file_path = filedialog.askopenfilename(
+            title="Benachrichtigungston auswählen",
+            filetypes=[("Audio-Dateien", "*.mp3 *.wav"), ("Alle Dateien", "*.*")]
+        )
+        if file_path:
+            self.config["sound_path"] = file_path
+            self.save_config()
+            
+    def test_notification(self):
+        self.show_notification("Lokaler Messenger", "Dies ist eine Test-Benachrichtigung!\nWenn Sie das lesen können, klappt alles.")
+            
+    def toggle_mute(self):
+        self.config["muted"] = self.mute_var.get()
+        self.save_config()
+
+    def play_notification_sound(self):
+        if self.config.get("muted", False):
+            return
+            
+        sound_path = self.config.get("sound_path")
+        if not sound_path:
+            return
+            
+        standard_sounds = ["SystemAsterisk", "SystemExclamation", "SystemHand", "SystemQuestion"]
+        if sound_path in standard_sounds:
+            try:
+                import winsound
+                winsound.PlaySound(sound_path, winsound.SND_ALIAS | winsound.SND_ASYNC)
+            except Exception as e:
+                print(f"Standard sound error: {e}")
+        elif os.path.exists(sound_path):
+            try:
+                import ctypes
+                ctypes.windll.winmm.mciSendStringW('close myaudio', None, 0, None)
+                ctypes.windll.winmm.mciSendStringW(f'open "{sound_path}" alias myaudio', None, 0, None)
+                ctypes.windll.winmm.mciSendStringW('play myaudio', None, 0, None)
+            except Exception as e:
+                print(f"Soundfehler: {e}")
+
     def update_peers_dropdown(self):
         current = self.recipient_var.get()
         peers_list = sorted(list(self.peers))
@@ -283,6 +368,8 @@ class MessengerApp:
             messagebox.showerror("Fehler", f"Senden fehlgeschlagen: {e}")
 
     def show_notification(self, sender, message):
+        self.play_notification_sound()
+        
         self.active_notifications = [n for n in self.active_notifications if n.winfo_exists()]
         
         notif = tk.Toplevel(self.root)
@@ -316,9 +403,9 @@ class MessengerApp:
         lbl_time.pack(side="right", pady=8, padx=15)
         
         # Message content
-        window_width = 340
+        window_width = int(340 * self.scale_factor)
         msg_lines = message.count('\n') + len(message) // 40 + 1
-        window_height = min(max(150, 110 + msg_lines * 20), 400)
+        window_height = int(min(max(150, 110 + msg_lines * 20), 400) * self.scale_factor)
         
         # Text Label - Explicitly align text to the left/top (anchor="nw")
         lbl_msg = tk.Label(inner_frame, text=message, bg=bg_color, fg=text_color, font=("Segoe UI", 10), 
@@ -419,11 +506,11 @@ class MessengerApp:
             current_offset += window_height + 10
 
 if __name__ == "__main__":
-    root = tk.Tk()
     try:
         from ctypes import windll
         windll.shcore.SetProcessDpiAwareness(1)
     except:
         pass
+    root = tk.Tk()
     app = MessengerApp(root)
     root.mainloop()
