@@ -47,12 +47,16 @@ Die fertigen Artefakte liegen anschließend unter `dist\LokalerMessenger\` und `
 
 ---
 
-## Code Signing Policy & Datenschutz
+## Code signing policy
 
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
-- **Was wird signiert:** Ausschließlich offizielle Release-Artefakte (`LokalerMessenger.exe` und `LokalerMessenger_Setup.exe`), die über `.github/workflows/release.yml` auf GitHub-gehosteten Runnern gebaut werden.
-- **Datenschutz:** Die App sammelt keinerlei Telemetrie und sendet Daten ausschließlich lokal im LAN (Details in [SECURITY.md](SECURITY.md)).
+- **Scope:** Only official release binaries (`LokalerMessenger.exe` and `LokalerMessenger_Setup.exe`) built from version tags (`v*`) via [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub-hosted runners are signed.
+- **Team roles:**
+  - **Committers and reviewers:** `justinmetry-coder` (Justin Metry)
+  - **Approvers:** `justinmetry-coder` (Justin Metry)
+  - All maintainers enforce two-factor authentication (2FA).
+- **Privacy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See [SECURITY.md](SECURITY.md) for full details.
 
 ---
 
