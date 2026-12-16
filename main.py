@@ -195,29 +195,49 @@ class MessengerApp:
         self.active_notifications = []
         
         self.setup_ui()
-        
+
+        # Setup Networking (vor Tray/Threads binden, damit Port-Konflikte sauber abgefangen werden)
+        self.sock = None
+        self.tcp_sock = None
+        try:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if os.name == 'nt':
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.sock.bind(("", PORT))
+
+            self.tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.tcp_sock.bind(("", PORT))
+            self.tcp_sock.listen(5)
+        except OSError:
+            for s in (self.sock, self.tcp_sock):
+                if s is not None:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+            self.root.withdraw()
+            if "--autostart" not in sys.argv:
+                messagebox.showwarning(
+                    "Lokaler Messenger läuft bereits",
+                    "Port 31415 ist bereits belegt – vermutlich läuft noch eine ältere oder bereits geöffnete Instanz im Hintergrund (Symbol unten rechts in der Taskleiste).\n\nBitte beenden Sie die alte Instanz über das Tray-Symbol (Rechtsklick → Beenden) und starten Sie den Lokalen Messenger erneut.",
+                    parent=self.root,
+                )
+            self.root.destroy()
+            sys.exit(0)
+
         if HAS_TRAY:
             self.setup_tray()
-        
-        # Setup Networking
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        if os.name == 'nt':
-            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind(("", PORT))
-        
+
         self.listen_thread = threading.Thread(target=self.listen_network, daemon=True)
         self.listen_thread.start()
-        
-        self.tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.tcp_sock.bind(("", PORT))
-        self.tcp_sock.listen(5)
+
         self.tcp_thread = threading.Thread(target=self.listen_tcp, daemon=True)
         self.tcp_thread.start()
-        
+
         self.announce_thread = threading.Thread(target=self.announce_presence, daemon=True)
         self.announce_thread.start()
-        
+
         self.cleanup_thread = threading.Thread(target=self.cleanup_peers, daemon=True)
         self.cleanup_thread.start()
         
@@ -1699,69 +1719,32 @@ class MessengerApp:
             notif.geometry(f"{window_width}x{window_height}+{x_cordinate}+{y_cordinate}")
             current_offset += window_height + 10
 
-def auto_install_and_relaunch():
-    if not getattr(sys, 'frozen', False):
-        return
-        
-    exe_path = sys.executable
-    install_dir = os.path.join(os.environ["APPDATA"], "LokalerMessenger")
-    install_path = os.path.join(install_dir, "LokalerMessenger.exe")
-    
-    if os.path.abspath(exe_path).lower() != os.path.abspath(install_path).lower():
-        import tkinter as tk
-        from tkinter import messagebox
-        import subprocess
-        import shutil
-        
-        tmp_root = tk.Tk()
-        tmp_root.withdraw()
-        
-        ans = messagebox.askyesno(
-            "Installation / Update",
-            "Möchten Sie den Lokaler Messenger jetzt installieren bzw. aktualisieren?\n\nDas Programm wird automatisch in den Hintergrund kopiert und in den Autostart eingetragen.",
-            parent=tmp_root
-        )
-        tmp_root.destroy()
-        
-        if ans:
-            my_pid = os.getpid()
-            subprocess.run(f'taskkill /F /IM LokalerMessenger.exe /FI "PID ne {my_pid}"', shell=True, capture_output=True)
-            time.sleep(1)
-            
-            os.makedirs(install_dir, exist_ok=True)
-            try:
-                shutil.copy2(exe_path, install_path)
-            except Exception as e:
-                tmp_root = tk.Tk()
-                tmp_root.withdraw()
-                messagebox.showerror("Fehler", f"Konnte nicht kopiert werden. Bitte alte Version beenden.\n{e}")
-                tmp_root.destroy()
-                return
-                
-            startup_folder = os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
-            shortcut_path = os.path.join(startup_folder, "Lokaler Messenger.lnk")
-            
-            ps_script = f"""
-$WshShell = New-Object -comObject WScript.Shell
-$Shortcut = $WshShell.CreateShortcut("{shortcut_path}")
-$Shortcut.TargetPath = "{install_path}"
-$Shortcut.WorkingDirectory = "{install_dir}"
-$Shortcut.Save()
-"""
-            subprocess.run(["powershell", "-Command", ps_script], capture_output=True)
-            
-            subprocess.Popen([install_path])
-            sys.exit(0)
-
 if __name__ == "__main__":
     try:
         from ctypes import windll
         windll.shcore.SetProcessDpiAwareness(1)
-    except:
+    except Exception:
         pass
-        
-    auto_install_and_relaunch()
-    
+
+    _app_mutex = None
+    if os.name == "nt":
+        try:
+            import ctypes
+            _app_mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "LokalerMessengerMutex")
+            if ctypes.windll.kernel32.GetLastError() == 183:
+                if "--autostart" not in sys.argv:
+                    _tmp = tk.Tk()
+                    _tmp.withdraw()
+                    messagebox.showinfo(
+                        "Lokaler Messenger",
+                        "Der Lokaler Messenger läuft bereits im Hintergrund (Symbol unten rechts in der Taskleiste).",
+                        parent=_tmp,
+                    )
+                    _tmp.destroy()
+                sys.exit(0)
+        except Exception:
+            pass
+
     root = tk.Tk()
     app = MessengerApp(root)
     root.mainloop()

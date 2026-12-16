@@ -4,7 +4,7 @@ Ein leichtgewichtiger, Server-loser LAN-Messenger (Zero-Config) für Windows –
 
 ---
 
-## Features (v2.0)
+## Features
 
 - **Plug & Play ohne Server**: Kommunikation läuft zu 100 % lokal im Netzwerk über UDP-Broadcast und TCP (Port `31415`).
 - **Automatische PC-Erkennung**: Aktive Rechner im Netzwerk erscheinen automatisch in der Empfänger-Auswahl und werden bei Inaktivität automatisch bereinigt.
@@ -15,35 +15,44 @@ Ein leichtgewichtiger, Server-loser LAN-Messenger (Zero-Config) für Windows –
 - **Weiterleiten & Nachrichtenverlauf**: Empfangene Nachrichten (inkl. Bild-/Ordner-Anhang) direkt aus dem Popup weiterleiten sowie die letzten 50 Nachrichten jederzeit über `🕒` im Verlauf einsehen.
 - **Claude To-do-Integration**: Über den Button **`✓ To-do`** im Benachrichtigungs-Popup wird der Nachrichtentext (optional mit Absender und Ordnerpfad) als vorgefüllter Prompt direkt an Claude Desktop übergeben (mit Browser-Fallback), um ihn in die To-do-Liste einzutragen.
 - **Visuelles & akustisches Feedback**: Sende-, Erfolgs- und Fehler-Animationen mit Empfangsbestätigung (ACK), auswählbare Windows- oder eigene Töne (`.wav` / `.mp3`), Stummschalten sowie optionales Bildschirm-Flackern bei neuen Nachrichten.
-- **System-Tray & 4K-Skalierung**: Läuft unauffällig im Hintergrund (System Tray), passt sich automatisch an High-DPI-/4K-Bildschirme an und bringt einen integrierten Auto-Installer/Updater (`%APPDATA%\LokalerMessenger` + Autostart) mit.
+- **System-Tray & 4K-Skalierung**: Läuft unauffällig im Hintergrund (System Tray), passt sich automatisch an High-DPI-/4K-Bildschirme an und bewahrt bestehende Einstellungen unter `%APPDATA%\LokalerMessenger\config.json`.
+- **Sauberer Windows-Installer (ohne PowerShell-Dropper)**: Installation nach `%LOCALAPPDATA%\Programs\LokalerMessenger` ohne Admin-Rechte, saubere Deinstallation über Windows-Einstellungen, automatische Migration alter Autostart-Verknüpfungen.
 
 ---
 
 ## Installation
 
-1. Laden Sie aus den **[GitHub Releases](https://github.com/justinmetry-coder/localchat/releases)** die Datei `LokalerMessenger.exe` herunter (optional zusätzlich `Install.bat` und `Netzwerk_Reparieren.bat`).
-2. **Option A (Empfohlen mit Installer):** Legen Sie `LokalerMessenger.exe` und `Install.bat` in denselben Ordner und führen Sie `Install.bat` aus. Das Skript kopiert das Programm nach `%APPDATA%\LokalerMessenger`, erstellt Desktop- und Autostart-Verknüpfungen und startet den Messenger minimiert im System Tray.
-3. **Option B (Direktstart):** Starten Sie `LokalerMessenger.exe` direkt – beim ersten Start bietet die App an, sich automatisch zu installieren und in den Autostart einzutragen.
-4. **Firewall-Hinweis:** Falls Nachrichten zwischen PCs nicht ankommen, führen Sie einmalig `Netzwerk_Reparieren.bat` **als Administrator** aus, um Port `31415` (UDP) und das Programm in der Windows-Firewall freizuschalten.
+1. Laden Sie aus den **[GitHub Releases](https://github.com/justinmetry-coder/localchat/releases)** die Datei `LokalerMessenger_Setup.exe` herunter (optional zusätzlich `Netzwerk_Reparieren.bat`).
+2. Starten Sie `LokalerMessenger_Setup.exe` und folgen Sie dem Installationsassistenten (legt auf Wunsch Desktop-Icon und Autostart sauber an und migriert eine ältere `%APPDATA%`-Installation automatisch).
+3. **Firewall-Hinweis:** Falls Nachrichten oder Bilder zwischen PCs nicht ankommen, führen Sie einmalig `Netzwerk_Reparieren.bat` **als Administrator** aus, um Port `31415` (UDP + TCP) und das Programm in der Windows-Firewall freizuschalten.
 
 ---
 
 ## Entwicklung & Selbst kompilieren
 
-Voraussetzungen: Python 3 unter Windows.
+Voraussetzungen: Python 3.13 und [Inno Setup 6](https://jrsoftware.org/isinfo.php) unter Windows.
 
 ```powershell
-pip install pystray pillow opencv-python pyinstaller
+pip install -r requirements.txt
 python main.py
 ```
 
-Zum Erstellen der eigenständigen `.exe` (inkl. `app.ico` und `Animationen/`):
+Zum Erstellen des `--onedir`-Bundles (ohne UPX, mit Windows-Versionsinfos aus `version_info.txt`) und des Installers (`installer.iss`):
 
 ```powershell
 build.bat
 ```
 
-Die fertige Datei liegt anschließend unter `dist\LokalerMessenger.exe`.
+Die fertigen Artefakte liegen anschließend unter `dist\LokalerMessenger\` und `dist_installer\LokalerMessenger_Setup.exe`.
+
+---
+
+## Code Signing Policy & Datenschutz
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Was wird signiert:** Ausschließlich offizielle Release-Artefakte (`LokalerMessenger.exe` und `LokalerMessenger_Setup.exe`), die über `.github/workflows/release.yml` auf GitHub-gehosteten Runnern gebaut werden.
+- **Datenschutz:** Die App sammelt keinerlei Telemetrie und sendet Daten ausschließlich lokal im LAN (Details in [SECURITY.md](SECURITY.md)).
 
 ---
 
