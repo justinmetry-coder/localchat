@@ -98,7 +98,7 @@ jobs:
         run: |
           $iscc = @("C:\Program Files (x86)\Inno Setup 6\ISCC.exe", "C:\Program Files\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) { throw "ISCC.exe not found!" }
-          $ver = "2.1.0"
+          $ver = "2.1.1"
           if ("${{ github.ref }}" -like "refs/tags/v*") {
             $ver = "${{ github.ref_name }}".TrimStart('v')
           }

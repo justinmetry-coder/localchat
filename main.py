@@ -10,10 +10,18 @@ import uuid
 import re
 import webbrowser
 import urllib.parse
+from collections import OrderedDict
+
+try:
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 40_000_000
+except ImportError:
+    pass
 
 try:
     import pystray
     from PIL import Image, ImageDraw, ImageFont, ImageTk
+    Image.MAX_IMAGE_PIXELS = 40_000_000
     import cv2
     HAS_TRAY = True
 except ImportError:
@@ -99,6 +107,11 @@ if not os.path.exists(APPDATA_DIR):
 CONFIG_FILE = os.path.join(APPDATA_DIR, "config.json")
 
 PORT = 31415
+MAX_TCP_MESSAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_B64_BYTES = 8 * 1024 * 1024
+MAX_SENDER_LEN = 64
+MAX_TEXT_LEN = 5000
+MAX_FOLDER_LEN = 1024
 
 def resource_path(relative_path):
     """ Get absolute path to resource, works for dev and for PyInstaller """
@@ -108,6 +121,12 @@ def resource_path(relative_path):
     except Exception:
         base_path = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base_path, relative_path)
+
+def is_unc_path(path):
+    if not path or not isinstance(path, str):
+        return False
+    p = path.lstrip()
+    return len(p) >= 2 and p[0] in ("\\", "/") and p[1] in ("\\", "/")
 
 def resolve_shared_path(path):
     if not path:
@@ -193,6 +212,7 @@ class MessengerApp:
             
         self.peers = {}
         self.active_notifications = []
+        self.seen_messages = OrderedDict()
         
         self.setup_ui()
 
@@ -843,6 +863,15 @@ class MessengerApp:
             time.sleep(30)
 
     def handle_incoming_message(self, msg, addr_ip):
+        if not isinstance(msg, dict):
+            return
+        if msg.get("sender") is not None:
+            msg["sender"] = str(msg["sender"])[:MAX_SENDER_LEN]
+        if msg.get("text") is not None:
+            msg["text"] = str(msg["text"])[:MAX_TEXT_LEN]
+        if msg.get("folder_path") is not None:
+            msg["folder_path"] = str(msg["folder_path"])[:MAX_FOLDER_LEN]
+
         msg_type = msg.get("type")
         sender = msg.get("sender")
         
@@ -864,13 +893,11 @@ class MessengerApp:
         elif msg_type == "message":
             msg_id = msg.get("id")
             if msg_id:
-                if not hasattr(self, 'seen_messages'):
-                    self.seen_messages = set()
                 if msg_id in self.seen_messages:
                     return
-                self.seen_messages.add(msg_id)
+                self.seen_messages[msg_id] = None
                 if len(self.seen_messages) > 1000:
-                    self.seen_messages.clear()
+                    self.seen_messages.popitem(last=False)
                     
             target = msg.get("target")
             
@@ -901,13 +928,18 @@ class MessengerApp:
 
     def handle_tcp_client(self, conn, addr):
         try:
-            data = b""
+            conn.settimeout(10)
+            chunks = []
+            total_bytes = 0
             while True:
                 chunk = conn.recv(8192)
                 if not chunk:
                     break
-                data += chunk
-            msg = json.loads(data.decode("utf-8"))
+                total_bytes += len(chunk)
+                if total_bytes > MAX_TCP_MESSAGE_BYTES:
+                    return
+                chunks.append(chunk)
+            msg = json.loads(b"".join(chunks).decode("utf-8"))
             self.handle_incoming_message(msg, addr[0])
             
             # Send immediate TCP ACK back directly!
@@ -1265,6 +1297,7 @@ class MessengerApp:
         try:
             import io
             from PIL import Image, ImageTk
+            Image.MAX_IMAGE_PIXELS = 40_000_000
 
             top = tk.Toplevel(self.root)
             top.title("Bildansicht - Lokaler Messenger")
@@ -1276,14 +1309,50 @@ class MessengerApp:
             except Exception:
                 pass
 
-            img = Image.open(io.BytesIO(data))
+            try:
+                if not data or len(data) > MAX_IMAGE_B64_BYTES:
+                    raise ValueError("Bilddaten überschreiten Limit")
+                img = Image.open(io.BytesIO(data))
+                disp_img = img.copy()
+            except (Image.DecompressionBombError, OSError, ValueError):
+                container = tk.Frame(top, bg="#1e1e1e")
+                container.pack(fill="both", expand=True, padx=20, pady=20)
+                tk.Label(
+                    container,
+                    text="Bild konnte nicht angezeigt werden",
+                    bg="#1e1e1e",
+                    fg="#ffffff",
+                    font=("Segoe UI", 10),
+                ).pack(pady=(0, 15))
+                tk.Button(
+                    container,
+                    text="Schließen",
+                    bg="#0078d4",
+                    fg="white",
+                    activebackground="#005a9e",
+                    activeforeground="white",
+                    relief="flat",
+                    font=("Segoe UI", 9, "bold"),
+                    cursor="hand2",
+                    padx=15,
+                    pady=4,
+                    command=top.destroy,
+                ).pack()
+                top.bind("<Escape>", lambda e: top.destroy())
+                top.update_idletasks()
+                sw = top.winfo_screenwidth()
+                sh = top.winfo_screenheight()
+                w = top.winfo_reqwidth()
+                h = top.winfo_reqheight()
+                top.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
+                top.focus_force()
+                return
 
             sw = top.winfo_screenwidth()
             sh = top.winfo_screenheight()
             max_w = max(400, int(sw * 0.85))
             max_h = max(300, int(sh * 0.85))
 
-            disp_img = img.copy()
             if disp_img.width > max_w or disp_img.height > max_h:
                 ratio = min(max_w / disp_img.width, max_h / disp_img.height)
                 nw = max(1, int(disp_img.width * ratio))
@@ -1384,8 +1453,12 @@ class MessengerApp:
             webbrowser.open("https://claude.ai/new?q=" + encoded)
 
     def show_notification(self, msg):
-        sender = msg.get("sender", "Unbekannt")
-        message = msg.get("text", "")
+        raw_sender = msg.get("sender")
+        sender = (str(raw_sender) if raw_sender is not None else "Unbekannt")[:MAX_SENDER_LEN]
+        raw_text = msg.get("text")
+        message = (str(raw_text) if raw_text is not None else "")[:MAX_TEXT_LEN]
+        raw_folder = msg.get("folder_path")
+        folder_path = str(raw_folder)[:MAX_FOLDER_LEN] if raw_folder else None
         
         if "history" not in self.config:
             self.config["history"] = []
@@ -1394,8 +1467,8 @@ class MessengerApp:
             "sender": sender,
             "message": message
         }
-        if msg.get("folder_path"):
-            msg_data["folder_path"] = msg.get("folder_path")
+        if folder_path:
+            msg_data["folder_path"] = folder_path
         self.config["history"].append(msg_data)
         if len(self.config["history"]) > 50:
             self.config["history"] = self.config["history"][-50:]
@@ -1444,8 +1517,6 @@ class MessengerApp:
         # Buttons (pack at bottom first so they are always visible)
         btn_frame = tk.Frame(inner_frame, bg=bg_color)
         btn_frame.pack(fill="x", side="bottom", pady=(0, 15), padx=15)
-        
-        folder_path = msg.get("folder_path")
 
         def on_close():
             notif.destroy()
@@ -1583,16 +1654,30 @@ class MessengerApp:
                 lbl_fsub.pack(fill="x")
                 
                 def open_folder(event=None, p=folder_path):
+                    if is_unc_path(p):
+                        if not messagebox.askyesno(
+                            "Netzwerkpfad öffnen",
+                            f"Netzwerkpfad von {sender} öffnen? {p}",
+                            parent=notif,
+                        ):
+                            return
                     resolved = resolve_shared_path(p)
-                    if resolved and os.path.exists(resolved):
-                        try:
-                            os.startfile(resolved)
-                        except Exception:
-                            import subprocess
-                            subprocess.Popen(["explorer.exe", resolved])
-                    else:
-                        from tkinter import messagebox
-                        messagebox.showwarning("Ordner nicht gefunden", f"Der Ordner konnte nicht geöffnet werden:\n{p}")
+                    if not resolved or not os.path.exists(resolved):
+                        messagebox.showwarning(
+                            "Ordner nicht gefunden",
+                            f"Der Ordner konnte nicht geöffnet werden:\n{p}",
+                            parent=notif,
+                        )
+                        return
+                    if not os.path.isdir(resolved):
+                        messagebox.showwarning(
+                            "Nicht erlaubt",
+                            "Aus Sicherheitsgründen werden nur Ordner geöffnet.",
+                            parent=notif,
+                        )
+                        return
+                    import subprocess
+                    subprocess.Popen(["explorer.exe", os.path.normpath(resolved)])
                         
                 def on_f_enter(e):
                     for w in (folder_card, lbl_f_icon, info_frame, lbl_fname, lbl_fsub):
@@ -1614,35 +1699,53 @@ class MessengerApp:
         
         image_b64 = msg.get("image_b64")
         if image_b64:
-            try:
-                import io, base64
-                from PIL import Image, ImageTk
-                img_data = base64.b64decode(image_b64)
-                img = Image.open(io.BytesIO(img_data))
-                
-                thumb = img.copy()
-                thumb.thumbnail((int(300 * self.scale_factor), int(200 * self.scale_factor)))
-                photo = ImageTk.PhotoImage(thumb)
-                
-                img_card = tk.Frame(inner_frame, bg=bg_color, cursor="hand2")
-                img_card.pack(side="bottom", pady=(0, 10), padx=15)
+            def show_image_error():
+                nonlocal window_height
+                lbl_err = tk.Label(
+                    inner_frame,
+                    text="Bild konnte nicht angezeigt werden",
+                    bg=bg_color,
+                    fg="#aaaaaa",
+                    font=("Segoe UI", 9, "italic"),
+                )
+                lbl_err.pack(side="bottom", pady=(0, 10), padx=15)
+                window_height += 30
 
-                lbl_img = tk.Label(img_card, image=photo, bg=bg_color, cursor="hand2")
-                lbl_img.image = photo
-                lbl_img.pack()
+            if not isinstance(image_b64, str) or len(image_b64) > MAX_IMAGE_B64_BYTES:
+                show_image_error()
+            else:
+                try:
+                    import io, base64
+                    from PIL import Image, ImageTk
+                    Image.MAX_IMAGE_PIXELS = 40_000_000
+                    img_data = base64.b64decode(image_b64)
+                    img = Image.open(io.BytesIO(img_data))
 
-                lbl_hint = tk.Label(img_card, text="🔍 Klicken für Großansicht", bg=bg_color, fg="#888888", font=("Segoe UI", 8), cursor="hand2")
-                lbl_hint.pack(pady=(2, 0))
+                    thumb = img.copy()
+                    thumb.thumbnail((int(300 * self.scale_factor), int(200 * self.scale_factor)))
+                    photo = ImageTk.PhotoImage(thumb)
 
-                def open_image(event=None, d=img_data):
-                    self.open_image_fullscreen(d)
+                    img_card = tk.Frame(inner_frame, bg=bg_color, cursor="hand2")
+                    img_card.pack(side="bottom", pady=(0, 10), padx=15)
 
-                lbl_img.bind("<Button-1>", open_image)
-                lbl_hint.bind("<Button-1>", open_image)
-                img_card.bind("<Button-1>", open_image)
-                window_height += thumb.height + 35
-            except Exception as e:
-                pass
+                    lbl_img = tk.Label(img_card, image=photo, bg=bg_color, cursor="hand2")
+                    lbl_img.image = photo
+                    lbl_img.pack()
+
+                    lbl_hint = tk.Label(img_card, text="🔍 Klicken für Großansicht", bg=bg_color, fg="#888888", font=("Segoe UI", 8), cursor="hand2")
+                    lbl_hint.pack(pady=(2, 0))
+
+                    def open_image(event=None, d=img_data):
+                        self.open_image_fullscreen(d)
+
+                    lbl_img.bind("<Button-1>", open_image)
+                    lbl_hint.bind("<Button-1>", open_image)
+                    img_card.bind("<Button-1>", open_image)
+                    window_height += thumb.height + 35
+                except (Image.DecompressionBombError, OSError, ValueError):
+                    show_image_error()
+                except Exception:
+                    show_image_error()
 
         # Text Widget with full-color emojis
         txt_msg = tk.Text(inner_frame, bg=bg_color, fg=text_color, font=("Segoe UI", 10),
