@@ -1,0 +1,12 @@
+dist/
+build/
+__pycache__/
+*.spec
+*.exe
+config.json
+_archiv_privat/
+LokalerMessenger_Release/
+main_copy.py
+patch.py
+patch_install.py
+.github_token

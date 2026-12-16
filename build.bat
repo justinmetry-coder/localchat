@@ -7,15 +7,13 @@ echo Stelle sicher, dass PyInstaller installiert ist...
 pip install pyinstaller
 
 echo.
-echo Kompiliere main.py zu Messenger.exe...
+echo Kompiliere main.py zu LokalerMessenger.exe...
 echo.
-pyinstaller --noconfirm --onedir --windowed --name "LokalerMessenger" --clean main.py
+python -m PyInstaller --noconfirm --onefile --windowed --name "LokalerMessenger" --icon=app.ico --add-data "app.ico;." --add-data "Animationen;Animationen" main.py
 
 echo.
 echo ==========================================
 echo Build abgeschlossen!
-echo Die fertige Datei befindet sich im Ordner "dist\LokalerMessenger"
-echo Kopiere den GESAMTEN Ordner "LokalerMessenger" auf die anderen Computer.
-echo (Tipp: Alternativ kannst du --onefile verwenden, aber --onedir startet oft schneller auf alten PCs)
+echo Die fertige Datei befindet sich unter "dist\LokalerMessenger.exe".
 echo ==========================================
 pause
